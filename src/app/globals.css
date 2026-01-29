@@ -1,0 +1,21 @@
+@import "@radix-ui/themes/styles.css";
+@import "../ui/theme/tokens.css";
+@import "../ui/theme/custom.css";
+@import "../ui/theme/radix-colors.css";
+@import "../ui/theme/semantic-tokens.css";
+@import "../ui/theme/app.css";
+
+:root {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--mw-color-bg);
+  color: var(--mw-color-text);
+  font-family: var(--mw-font-body, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
+}

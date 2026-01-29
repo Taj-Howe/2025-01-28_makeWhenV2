@@ -1,0 +1,20 @@
+{
+  "tokens": {
+    "color": {
+      "bg": "#f8f7f4",
+      "text": "#1d1d1b"
+    },
+    "radius": {
+      "base": "8px"
+    },
+    "space": {
+      "1": "4px",
+      "2": "8px",
+      "3": "12px",
+      "4": "16px"
+    },
+    "font": {
+      "body": "Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif"
+    }
+  }
+}

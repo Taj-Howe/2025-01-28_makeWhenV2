@@ -1,0 +1,10 @@
+:root {
+  --mw-color-bg: #f8f7f4;
+  --mw-color-text: #1d1d1b;
+  --mw-border-radius: 8px;
+  --mw-space-1: 4px;
+  --mw-space-2: 8px;
+  --mw-space-3: 12px;
+  --mw-space-4: 16px;
+  --mw-font-body: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}

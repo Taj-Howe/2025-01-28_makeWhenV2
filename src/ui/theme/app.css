@@ -1,0 +1,111 @@
+.mw-app {
+  display: grid;
+  grid-template-columns: var(--mw-sidebar-width) 1fr;
+  min-height: 100vh;
+  background: var(--mw-color-bg);
+}
+
+.mw-sidebar {
+  border-right: 1px solid var(--mw-border-color);
+  background: var(--mw-surface);
+  padding: var(--mw-space-3);
+}
+
+.mw-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.mw-topbar {
+  border-bottom: 1px solid var(--mw-border-color);
+  background: var(--mw-surface);
+  padding: var(--mw-space-3);
+}
+
+.mw-content {
+  display: flex;
+  flex: 1;
+  gap: var(--mw-space-4);
+  padding: var(--mw-space-4);
+}
+
+.mw-view {
+  flex: 1;
+  background: var(--mw-surface);
+  border: 1px solid var(--mw-border-color);
+  border-radius: var(--mw-border-radius);
+  padding: var(--mw-space-4);
+}
+
+.mw-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 100vh;
+  width: var(--mw-drawer-width);
+  border-left: 1px solid var(--mw-border-color);
+  background: var(--mw-surface);
+  padding: var(--mw-space-4);
+  overflow-y: auto;
+}
+
+.mw-drawer-overlay {
+  background: rgba(0, 0, 0, 0.1);
+  position: fixed;
+  inset: 0;
+}
+
+.mw-calendar-grid {
+  background: #fff;
+}
+
+.mw-section {
+  margin-bottom: var(--mw-space-4);
+}
+
+.mw-separator {
+  height: 1px;
+  background: var(--mw-border-color);
+  margin: var(--mw-space-4) 0;
+}
+
+.mw-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mw-space-2);
+}
+
+.mw-list button {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.mw-list-table .rt-TableCell,
+.mw-list-table .rt-TableHeaderCell {
+  padding: 6px 10px;
+  vertical-align: middle;
+  text-align: left;
+  border-bottom: 1px solid var(--mw-border-color);
+  border-right: 1px solid var(--mw-border-color);
+}
+
+.mw-list-table .rt-TableRow {
+  height: 32px;
+}
+
+.mw-list-table .rt-TableCell:last-child,
+.mw-list-table .rt-TableHeaderCell:last-child {
+  border-right: none;
+}
+
+.mw-list-table .rt-TableHeaderCell:first-child,
+.mw-list-table .rt-TableCell:first-child {
+  min-width: 320px;
+}
+
+.mw-list-table .rt-TableCell input,
+.mw-list-table .rt-TableCell textarea,
+.mw-list-table .rt-TableCell select {
+  width: 100%;
+}
