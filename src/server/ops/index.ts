@@ -36,7 +36,9 @@ export type OpRequest = {
   payload: unknown;
 };
 
-export type OpResult = { ok: true; result: unknown } | { ok: false; error: string };
+export type OpResult =
+  | { ok: true; result: unknown }
+  | { ok: false; error: string; op: OpName; code: string; message: string; details?: unknown };
 
 type Role = "owner" | "editor" | "viewer";
 
@@ -206,6 +208,19 @@ async function ensureAssigneeInProject(
   if (!rows[0]) {
     throw new Error("ASSIGNEE_NOT_PROJECT_MEMBER");
   }
+}
+
+async function getAssigneeUserId(client: PoolClient, itemId: string): Promise<string | null> {
+  const { rows } = await client.query<{ assignee_user_id: string | null }>(
+    "SELECT assignee_user_id FROM items WHERE id = $1",
+    [itemId],
+  );
+  return rows[0]?.assignee_user_id ?? null;
+}
+
+function publishUserInvalidation(userId: string | null, kind: string) {
+  if (!userId) return;
+  publishInvalidation({ scope: "user", scopeId: userId, kind });
 }
 
 async function getSettings(
@@ -430,7 +445,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
           });
 
           publishInvalidation({ scope: "project", scopeId: itemId, kind: request.name });
-          publishInvalidation({ scope: "user", scopeId: auth.userId, kind: request.name });
+          publishUserInvalidation(auth.userId, request.name);
 
           return { project_id: itemId };
         }
@@ -465,11 +480,16 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         case "project.delete": {
           const payload = request.payload as { project_id: string };
           await requireProjectOwner(client, payload.project_id, auth.userId);
+          const { rows: memberRows } = await client.query<{ user_id: string }>(
+            "SELECT user_id FROM project_members WHERE project_id = $1",
+            [payload.project_id],
+          );
           await deleteSubtree(client, payload.project_id);
           await client.query("DELETE FROM project_members WHERE project_id = $1", [
             payload.project_id,
@@ -483,6 +503,9 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          for (const member of memberRows) {
+            publishUserInvalidation(member.user_id, request.name);
+          }
           return { ok: true };
         }
         case "project.member.add": {
@@ -506,11 +529,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
-          publishInvalidation({
-            scope: "user",
-            scopeId: payload.user_id,
-            kind: request.name,
-          });
+          publishUserInvalidation(payload.user_id, request.name);
           return { ok: true };
         }
         case "project.member.remove": {
@@ -528,11 +547,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
-          publishInvalidation({
-            scope: "user",
-            scopeId: payload.user_id,
-            kind: request.name,
-          });
+          publishUserInvalidation(payload.user_id, request.name);
           return { ok: true };
         }
         case "project.member.updateRole": {
@@ -556,11 +571,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
-          publishInvalidation({
-            scope: "user",
-            scopeId: payload.user_id,
-            kind: request.name,
-          });
+          publishUserInvalidation(payload.user_id, request.name);
           return { ok: true };
         }
         case "item.create": {
@@ -569,7 +580,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             type: "task" | "milestone";
             title: string;
             parent_id: string | null;
-            estimate_minutes: number;
+            estimate_minutes?: number;
             status?: string;
             priority?: number;
             due_at?: number | null;
@@ -580,7 +591,9 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             assignee_user_id?: string | null;
           };
           assertNonEmptyString(payload.title, "INVALID_TITLE");
-          assertNonNegativeNumber(payload.estimate_minutes, "INVALID_ESTIMATE");
+          if (payload.estimate_minutes !== undefined) {
+            assertNonNegativeNumber(payload.estimate_minutes, "INVALID_ESTIMATE");
+          }
           if (payload.priority !== undefined) {
             assertInteger(payload.priority, "INVALID_PRIORITY");
           }
@@ -614,6 +627,9 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
           const nextSort = (rows[0]?.max ?? 0) + 1;
           const estimateMode =
             payload.estimate_mode ?? (payload.type === "task" ? "manual" : "rollup");
+          const estimateMinutes =
+            payload.estimate_minutes ??
+            (payload.type === "task" ? 15 : 0);
           const now = nowMs();
           const result = await client.query<{ id: string }>(
             `INSERT INTO items
@@ -628,7 +644,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
               payload.priority ?? 0,
               payload.due_at ?? null,
               estimateMode,
-              payload.estimate_minutes,
+              estimateMinutes,
               payload.health ?? "unknown",
               payload.health_mode ?? "auto",
               payload.notes ?? null,
@@ -648,7 +664,10 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
               kind: request.name,
             });
           }
-          publishInvalidation({ scope: "user", scopeId: auth.userId, kind: request.name });
+          publishUserInvalidation(auth.userId, request.name);
+          if (payload.assignee_user_id && payload.assignee_user_id !== auth.userId) {
+            publishUserInvalidation(payload.assignee_user_id, request.name);
+          }
           return { item_id: result.rows[0].id };
         }
         case "item.update": {
@@ -688,6 +707,9 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
           await requireProjectEditor(client, payload.project_id, auth.userId);
           const hasParentId = Object.prototype.hasOwnProperty.call(payload, "parent_id");
           const hasAssignee = Object.prototype.hasOwnProperty.call(payload, "assignee_user_id");
+          const previousAssignee = hasAssignee
+            ? await getAssigneeUserId(client, payload.item_id)
+            : null;
           if (hasAssignee) {
             await ensureAssigneeInProject(
               client,
@@ -750,11 +772,22 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
+          if (hasAssignee) {
+            const nextAssignee = payload.assignee_user_id ?? null;
+            if (previousAssignee && previousAssignee !== auth.userId) {
+              publishUserInvalidation(previousAssignee, request.name);
+            }
+            if (nextAssignee && nextAssignee !== auth.userId) {
+              publishUserInvalidation(nextAssignee, request.name);
+            }
+          }
           return { ok: true };
         }
         case "item.delete": {
           const payload = request.payload as { project_id: string; item_id: string };
           await requireProjectEditor(client, payload.project_id, auth.userId);
+          const assignee = await getAssigneeUserId(client, payload.item_id);
           await deleteSubtree(client, payload.item_id);
           await recordOp(client, request.name, auth.userId, payload.project_id, request.payload, {
             ok: true,
@@ -764,6 +797,10 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
+          if (assignee && assignee !== auth.userId) {
+            publishUserInvalidation(assignee, request.name);
+          }
           return { ok: true };
         }
         case "item.archive": {
@@ -778,6 +815,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         case "item.restore": {
@@ -792,6 +830,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         case "item.status.set": {
@@ -803,6 +842,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
           };
           assertEnum(payload.status, STATUS_VALUES, "INVALID_STATUS");
           await requireProjectEditor(client, payload.project_id, auth.userId);
+          const assignee = await getAssigneeUserId(client, payload.item_id);
           if (payload.status === "in_progress") {
             const blocked = await isItemBlocked(client, payload.item_id);
             if (blocked && !payload.override_blocked) {
@@ -827,6 +867,10 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
+          if (assignee && assignee !== auth.userId) {
+            publishUserInvalidation(assignee, request.name);
+          }
           return { ok: true };
         }
         case "scheduled_block.upsert": {
@@ -845,6 +889,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
           if (projectId) {
             await requireProjectEditor(client, projectId, auth.userId);
           }
+          const assignee = await getAssigneeUserId(client, payload.item_id);
           await client.query(
             `INSERT INTO scheduled_blocks (item_id, start_at, duration_minutes, locked, source)
              VALUES ($1, $2, $3, $4, $5)
@@ -871,7 +916,10 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
               kind: request.name,
             });
           }
-          publishInvalidation({ scope: "user", scopeId: auth.userId, kind: request.name });
+          publishUserInvalidation(auth.userId, request.name);
+          if (assignee && assignee !== auth.userId) {
+            publishUserInvalidation(assignee, request.name);
+          }
           return { ok: true };
         }
         case "scheduled_block.move": {
@@ -886,6 +934,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
           if (projectId) {
             await requireProjectEditor(client, projectId, auth.userId);
           }
+          const assignee = await getAssigneeUserId(client, payload.item_id);
           await client.query(
             "UPDATE scheduled_blocks SET start_at = $2 WHERE item_id = $1",
             [payload.item_id, payload.start_at],
@@ -900,7 +949,10 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
               kind: request.name,
             });
           }
-          publishInvalidation({ scope: "user", scopeId: auth.userId, kind: request.name });
+          publishUserInvalidation(auth.userId, request.name);
+          if (assignee && assignee !== auth.userId) {
+            publishUserInvalidation(assignee, request.name);
+          }
           return { ok: true };
         }
         case "scheduled_block.resize": {
@@ -915,6 +967,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
           if (projectId) {
             await requireProjectEditor(client, projectId, auth.userId);
           }
+          const assignee = await getAssigneeUserId(client, payload.item_id);
           await client.query(
             "UPDATE scheduled_blocks SET duration_minutes = $2 WHERE item_id = $1",
             [payload.item_id, payload.duration_minutes],
@@ -934,7 +987,10 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
               kind: request.name,
             });
           }
-          publishInvalidation({ scope: "user", scopeId: auth.userId, kind: request.name });
+          publishUserInvalidation(auth.userId, request.name);
+          if (assignee && assignee !== auth.userId) {
+            publishUserInvalidation(assignee, request.name);
+          }
           return { ok: true };
         }
         case "scheduled_block.delete": {
@@ -944,6 +1000,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
           if (projectId) {
             await requireProjectEditor(client, projectId, auth.userId);
           }
+          const assignee = await getAssigneeUserId(client, payload.item_id);
           await client.query("DELETE FROM scheduled_blocks WHERE item_id = $1", [
             payload.item_id,
           ]);
@@ -957,7 +1014,10 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
               kind: request.name,
             });
           }
-          publishInvalidation({ scope: "user", scopeId: auth.userId, kind: request.name });
+          publishUserInvalidation(auth.userId, request.name);
+          if (assignee && assignee !== auth.userId) {
+            publishUserInvalidation(assignee, request.name);
+          }
           return { ok: true };
         }
         case "dependency.add": {
@@ -1002,6 +1062,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         case "dependency.remove": {
@@ -1023,6 +1084,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         case "dependency.update": {
@@ -1050,6 +1112,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         case "blocker.add": {
@@ -1073,6 +1136,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         case "blocker.clear": {
@@ -1090,6 +1154,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         case "tag.add": {
@@ -1126,6 +1191,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         case "tag.remove": {
@@ -1150,6 +1216,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         case "timer.start": {
@@ -1175,6 +1242,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         case "timer.stop": {
@@ -1204,6 +1272,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
             scopeId: payload.project_id,
             kind: request.name,
           });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         case "settings.update": {
@@ -1268,7 +1337,7 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
           );
 
           await recordOp(client, request.name, auth.userId, null, request.payload, { ok: true });
-          publishInvalidation({ scope: "user", scopeId: auth.userId, kind: request.name });
+          publishUserInvalidation(auth.userId, request.name);
           return { ok: true };
         }
         default:
@@ -1278,7 +1347,9 @@ export async function runOp(request: OpRequest): Promise<OpResult> {
 
     return { ok: true, result };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "UNKNOWN_ERROR";
-    return { ok: false, error: message };
+    const code = error instanceof Error ? error.message : "UNKNOWN_ERROR";
+    const details =
+      error && typeof error === "object" && "details" in error ? (error as { details?: unknown }).details : undefined;
+    return { ok: false, error: code, op: request.name, code, message: code, details };
   }
 }

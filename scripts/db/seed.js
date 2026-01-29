@@ -98,9 +98,12 @@ async function runSeed() {
     const buildId = randomId();
     const testId = randomId();
     const polishId = randomId();
+    const doneId = randomId();
 
     const dueSoon = now + 3 * 24 * 60 * 60000;
     const dueLater = now + 10 * 24 * 60 * 60000;
+    const duePast = now - 4 * 24 * 60 * 60000;
+    const doneAt = now - 2 * 24 * 60 * 60000;
 
     await client.query(
       `INSERT INTO items (id, type, title, parent_id, status, priority, due_at, estimate_mode, estimate_minutes, health, health_mode, notes, sort_order, assignee_user_id, completed_at, archived_at, created_at, updated_at)
@@ -109,7 +112,8 @@ async function runSeed() {
         ($6, 'task', 'Design flow', $7, 'in_progress', 2, $8, 'manual', 180, 'at_risk', 'manual', NULL, 0, $9, NULL, NULL, $5, $5),
         ($10, 'task', 'Build core UI', $7, 'ready', 1, $8, 'manual', 240, 'unknown', 'auto', NULL, 1, $4, NULL, NULL, $5, $5),
         ($11, 'task', 'QA pass', $12, 'backlog', 0, $8, 'manual', 120, 'unknown', 'auto', NULL, 0, $9, NULL, NULL, $5, $5),
-        ($13, 'task', 'Polish edges', $2, 'backlog', 0, $14, 'manual', 90, 'unknown', 'auto', NULL, 1, $4, NULL, NULL, $5, $5)`,
+        ($13, 'task', 'Polish edges', $2, 'backlog', 0, $14, 'manual', 90, 'unknown', 'auto', NULL, 1, $4, NULL, NULL, $5, $5),
+        ($15, 'task', 'Post-launch follow-up', $2, 'done', 0, $16, 'manual', 45, 'on_track', 'manual', NULL, 2, $4, $17, NULL, $5, $5)`,
       [
         kickoffId,
         projectId,
@@ -125,6 +129,9 @@ async function runSeed() {
         milestone2Id,
         polishId,
         dueLater,
+        doneId,
+        duePast,
+        doneAt,
       ],
     );
 

@@ -82,6 +82,13 @@ function parseDateInput(value: string): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
+function parseOptionalInt(value: string): number | null {
+  if (!value.trim()) return null;
+  const next = Number(value);
+  if (!Number.isFinite(next)) return null;
+  return Math.trunc(next);
+}
+
 function formatDateDisplay(value: number | null): string {
   if (!value) return "-";
   return new Date(value).toLocaleString();
@@ -944,9 +951,11 @@ export function ListView() {
                 type="number"
                 defaultValue={item.priority}
                 onClick={(event) => event.stopPropagation()}
-                onBlur={(event) =>
-                  handleUpdate(item.id, { priority: Number(event.target.value) })
-                }
+                onBlur={(event) => {
+                  const next = parseOptionalInt(event.target.value);
+                  if (next === null) return;
+                  handleUpdate(item.id, { priority: next });
+                }}
                 disabled={!canWrite}
               />
             </Table.Cell>
@@ -978,9 +987,11 @@ export function ListView() {
                 type="number"
                 defaultValue={item.estimate_minutes}
                 onClick={(event) => event.stopPropagation()}
-                onBlur={(event) =>
-                  handleUpdate(item.id, { estimate_minutes: Number(event.target.value) })
-                }
+                onBlur={(event) => {
+                  const next = parseOptionalInt(event.target.value);
+                  if (next === null) return;
+                  handleUpdate(item.id, { estimate_minutes: next });
+                }}
                 disabled={!canWrite}
               />
             </Table.Cell>

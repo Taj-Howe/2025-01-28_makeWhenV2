@@ -400,6 +400,200 @@ describe("ops invariants", () => {
     }
   });
 
+  it("enforces project membership and role permissions", async () => {
+    const ownerId = process.env.DEV_USER_ID ?? "00000000-0000-0000-0000-000000000001";
+    const viewerId = "00000000-0000-0000-0000-000000000002";
+    const outsiderId = "00000000-0000-0000-0000-000000000003";
+
+    const projectResult = await runOp({
+      name: "project.create",
+      payload: { title: "Permissions" },
+    });
+    if (!projectResult.ok) throw new Error(projectResult.error);
+    const projectId = (projectResult.result as { project_id: string }).project_id;
+
+    await runOp({
+      name: "project.member.add",
+      payload: { project_id: projectId, user_id: viewerId, role: "viewer" },
+    });
+
+    process.env.DEV_USER_ID = viewerId;
+    const viewerWrite = await runOp({
+      name: "item.create",
+      payload: {
+        project_id: projectId,
+        type: "task",
+        title: "Viewer Write",
+        parent_id: projectId,
+        estimate_minutes: 10,
+      },
+    });
+    expect(viewerWrite.ok).toBe(false);
+    if (!viewerWrite.ok) {
+      expect(viewerWrite.error).toBe("INSUFFICIENT_ROLE");
+    }
+
+    process.env.DEV_USER_ID = outsiderId;
+    const outsiderWrite = await runOp({
+      name: "item.create",
+      payload: {
+        project_id: projectId,
+        type: "task",
+        title: "Outsider Write",
+        parent_id: projectId,
+        estimate_minutes: 10,
+      },
+    });
+    expect(outsiderWrite.ok).toBe(false);
+    if (!outsiderWrite.ok) {
+      expect(outsiderWrite.error).toBe("NOT_A_PROJECT_MEMBER");
+    }
+
+    process.env.DEV_USER_ID = ownerId;
+    const assigneeFail = await runOp({
+      name: "item.create",
+      payload: {
+        project_id: projectId,
+        type: "task",
+        title: "Bad Assignee",
+        parent_id: projectId,
+        estimate_minutes: 10,
+        assignee_user_id: outsiderId,
+      },
+    });
+    expect(assigneeFail.ok).toBe(false);
+    if (!assigneeFail.ok) {
+      expect(assigneeFail.error).toBe("ASSIGNEE_NOT_PROJECT_MEMBER");
+    }
+  });
+
+  it("prevents in_progress when blocked", async () => {
+    const projectResult = await runOp({
+      name: "project.create",
+      payload: { title: "Blocked Status" },
+    });
+    if (!projectResult.ok) throw new Error(projectResult.error);
+    const projectId = (projectResult.result as { project_id: string }).project_id;
+
+    const itemA = await runOp({
+      name: "item.create",
+      payload: {
+        project_id: projectId,
+        type: "task",
+        title: "Dependency",
+        parent_id: projectId,
+        estimate_minutes: 30,
+      },
+    });
+    if (!itemA.ok) throw new Error(itemA.error);
+    const itemAId = (itemA.result as { item_id: string }).item_id;
+
+    const itemB = await runOp({
+      name: "item.create",
+      payload: {
+        project_id: projectId,
+        type: "task",
+        title: "Blocked",
+        parent_id: projectId,
+        estimate_minutes: 30,
+      },
+    });
+    if (!itemB.ok) throw new Error(itemB.error);
+    const itemBId = (itemB.result as { item_id: string }).item_id;
+
+    await runOp({
+      name: "dependency.add",
+      payload: { project_id: projectId, item_id: itemBId, depends_on_id: itemAId },
+    });
+
+    const blockedStatus = await runOp({
+      name: "item.status.set",
+      payload: { project_id: projectId, item_id: itemBId, status: "in_progress" },
+    });
+    expect(blockedStatus.ok).toBe(false);
+    if (!blockedStatus.ok) {
+      expect(blockedStatus.error).toBe("ITEM_BLOCKED");
+    }
+
+    await runOp({
+      name: "item.status.set",
+      payload: { project_id: projectId, item_id: itemAId, status: "done" },
+    });
+
+    const nowAllowed = await runOp({
+      name: "item.status.set",
+      payload: { project_id: projectId, item_id: itemBId, status: "in_progress" },
+    });
+    expect(nowAllowed.ok).toBe(true);
+  });
+
+  it("auto-archives on complete when setting is enabled", async () => {
+    const enable = await runOp({
+      name: "settings.update",
+      payload: { auto_archive_on_complete: true },
+    });
+    expect(enable.ok).toBe(true);
+
+    const projectResult = await runOp({
+      name: "project.create",
+      payload: { title: "Auto Archive" },
+    });
+    if (!projectResult.ok) throw new Error(projectResult.error);
+    const projectId = (projectResult.result as { project_id: string }).project_id;
+
+    const parent = await runOp({
+      name: "item.create",
+      payload: {
+        project_id: projectId,
+        type: "task",
+        title: "Parent",
+        parent_id: projectId,
+        estimate_minutes: 10,
+      },
+    });
+    if (!parent.ok) throw new Error(parent.error);
+    const parentId = (parent.result as { item_id: string }).item_id;
+
+    const child = await runOp({
+      name: "item.create",
+      payload: {
+        project_id: projectId,
+        type: "task",
+        title: "Child",
+        parent_id: parentId,
+        estimate_minutes: 5,
+      },
+    });
+    if (!child.ok) throw new Error(child.error);
+    const childId = (child.result as { item_id: string }).item_id;
+
+    const done = await runOp({
+      name: "item.status.set",
+      payload: { project_id: projectId, item_id: parentId, status: "done" },
+    });
+    expect(done.ok).toBe(true);
+
+    const client = new Client({ connectionString: testDbUrl });
+    await client.connect();
+    try {
+      const { rows } = await client.query(
+        "SELECT id, archived_at, completed_at FROM items WHERE id = ANY($1::uuid[])",
+        [[parentId, childId]],
+      );
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      expect(byId.get(parentId)?.completed_at).toBeTruthy();
+      expect(byId.get(parentId)?.archived_at).toBeTruthy();
+      expect(byId.get(childId)?.archived_at).toBeTruthy();
+    } finally {
+      await client.end();
+    }
+
+    await runOp({
+      name: "settings.update",
+      payload: { auto_archive_on_complete: false },
+    });
+  });
+
   it("cascades deletes for items", async () => {
     const projectResult = await runOp({
       name: "project.create",

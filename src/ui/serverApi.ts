@@ -25,8 +25,19 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
     } catch (error) {
       errorBody = {};
     }
-    console.error("API error", url, response.status, errorBody || raw);
-    throw new Error((errorBody as { error?: string })?.error ?? raw ?? "Request failed");
+    const code =
+      (errorBody as { code?: string; error?: string })?.code ??
+      (errorBody as { error?: string })?.error ??
+      "REQUEST_FAILED";
+    const op = (errorBody as { op?: string })?.op;
+    const details = (errorBody as { details?: unknown })?.details;
+    console.error("API error", url, response.status, { code, op, details, raw, errorBody });
+    const err = new Error(code);
+    (err as { code?: string; op?: string; details?: unknown; status?: number }).code = code;
+    (err as { code?: string; op?: string; details?: unknown; status?: number }).op = op;
+    (err as { code?: string; op?: string; details?: unknown; status?: number }).details = details;
+    (err as { code?: string; op?: string; details?: unknown; status?: number }).status = response.status;
+    throw err;
   }
   return response.json() as Promise<T>;
 }

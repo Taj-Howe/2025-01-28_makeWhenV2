@@ -201,3 +201,94 @@ Remaining gaps vs spec:
 4) Add Kanban swimlanes.
 5) Implement Import/Export + CLI.
 6) Decide OAuth provider and replace dev auth.
+
+---
+
+## Engineered Prompts — Core Functionality (Ready-to-Run)
+
+### A) Ops 400s + Validation Clarity (unblocks everything)
+- [ ] Prompt:
+  “Review `src/server/http/ops.ts`, `src/server/ops/index.ts`, and `src/ui/serverApi.ts`.
+  Steps:
+  1) Add structured error responses with `{ ok:false, op, code, message, details }` for all ops failures. Ensure unknown errors are wrapped with a generic message and a logged stack server-side.
+  2) In `serverApi.ts`, surface op errors in console and return them to callers; ensure `runOp` includes op name + args in error context.
+  3) Add lightweight UI error display in List view for create/update failures (non-blocking toast or inline error at the add-task row).
+  Checks:
+  - Trigger an invalid op (e.g., duration_minutes <= 0) and verify client sees the field-level error.
+  - Ensure existing ops still succeed with no regression.”
+
+### B) List View CRUD Stabilization (title-only create)
+- [ ] Prompt:
+  “Review `src/ui/views/ListView.tsx`, `src/server/ops/items.ts`, and `src/server/queries/list_view.ts`.
+  Steps:
+  1) Ensure create task requires only `title` + `project_id` or `parent_id`. All other fields default per spec.
+  2) Confirm inline edits (title/status/priority/due/estimate/assignee/health/notes) map to correct ops and do not require full item payloads.
+  3) Ensure archive/restore subtree behaves correctly from list bulk actions.
+  4) Add a tiny UI status indicator when a row is pending mutation (optional, minimal).
+  Checks:
+  - Create a task with only a title: no 400.
+  - Inline edit a single field without touching others: no 400.
+  - Archive a parent with children: children move to archive.”
+
+### C) Server Invariants Audit + Tests
+- [ ] Prompt:
+  “Review ops + tests for invariants: `src/server/ops/*`, `src/server/__tests__/*`.
+  Steps:
+  1) Verify: one scheduled block per item; dependency cycles; blocked rule for status in_progress; auto-archive on complete (if setting enabled).
+  2) Add/extend tests for each invariant; tests should fail before fix, pass after.
+  3) If any invariant is missing, implement in ops layer with clear errors.
+  Checks:
+  - `pnpm test` passes.
+  - Each invariant has at least one test.”
+
+### D) Calendar MVP Wire-up
+- [ ] Prompt:
+  “Review `src/ui/views/CalendarView.tsx`, `src/server/ops/scheduled_blocks.ts`, and calendar query.
+  Steps:
+  1) Ensure drag-create makes a task (title default) + scheduled_block with min 15 minutes.
+  2) Ensure move/resize update scheduled_block (resize updates estimate_minutes if spec default).
+  3) Ensure due badges render correctly.
+  Checks:
+  - Create a block: task appears in list view.
+  - Move/resize persists across reload.”
+
+### E) Blocked/Blocking Projections (computed-only)
+- [ ] Prompt:
+  “Review `src/server/queries/*` to confirm blocked_by/blocking are computed and never stored.
+  Steps:
+  1) Audit query computation for blocked_by/blocking and satisfaction status.
+  2) Add/extend tests to ensure blocked_by/blocking projections are correct for multi-hop dependencies + blockers.
+  Checks:
+  - Queries never write blocked_by/blocking fields to DB.
+  - List view displays projections accurately.”
+
+### F) Permissions Enforcement Sweep
+- [ ] Prompt:
+  “Review permission checks in `src/server/http/*` and `src/server/ops/*`.
+  Steps:
+  1) Ensure every op enforces editor/owner; viewer can read only.
+  2) Ensure assignee must be project member.
+  3) Add tests for permission failures.
+  Checks:
+  - Viewer cannot run write ops.
+  - Non-member cannot access project.”
+
+### G) SSE Invalidation Robustness
+- [ ] Prompt:
+  “Review `src/server/http/sse.ts` and client SSE hook.
+  Steps:
+  1) Ensure every op emits SSE invalidation with scope (projectId/userId, kind).
+  2) Client reconnect/backoff + scope-aware invalidation works.
+  Checks:
+  - Run op, watch list view refresh without manual reload.”
+
+### H) Seed/Demo Alignment
+- [ ] Prompt:
+  “Review `scripts/db/seed.js` and ensure it creates a spec-representative dataset:
+  milestones, dependencies, blockers, scheduled blocks, time entries.
+  Steps:
+  1) Add at least one blocked task, one dependency chain, one scheduled block.
+  2) Ensure no duplicate seed if DB already has data.
+  Checks:
+  - `pnpm db:seed` logs skip if already seeded.
+  - Demo project shows all core features in list/calendar.”
